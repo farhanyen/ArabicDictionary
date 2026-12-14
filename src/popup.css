@@ -1,11 +1,11 @@
 :root {
-  color-scheme: dark;
-  --bg: #15171c;
-  --card: #1e2129;
-  --border: rgba(255, 255, 255, 0.1);
-  --text: #f3f4f6;
-  --muted: #9ca3af;
-  --accent: #eab308;
+  color-scheme: light;
+  --bg: #f6f8fb;
+  --card: #ffffff;
+  --border: #dce5f0;
+  --text: #1f2d3d;
+  --muted: #64748b;
+  --accent: #317cc5;
 }
 
 * {
@@ -15,18 +15,17 @@
 }
 
 body {
-  width: 296px;
-  background: var(--bg);
+  width: 292px;
+  background: linear-gradient(180deg, #fcfcfc 0%, #f3f6fa 100%);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+  font-family: Tahoma, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 .shell {
   padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
 }
 
 .header {
@@ -36,8 +35,9 @@ body {
 }
 
 .title {
-  font-size: 14.5px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
 }
 
 .sub {
@@ -61,7 +61,7 @@ body {
 .slider {
   position: absolute;
   inset: 0;
-  background: #323642;
+  background: #cbd5e1;
   border-radius: 999px;
   cursor: pointer;
   transition: background 150ms ease;
@@ -74,8 +74,9 @@ body {
   width: 16px;
   left: 3px;
   top: 3px;
-  background: #fff;
+  background: #ffffff;
   border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
   transition: transform 150ms ease;
 }
 
@@ -91,14 +92,14 @@ body {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 10px;
+  padding: 9px 10px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .label {
-  font-size: 10.5px;
+  font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
@@ -106,10 +107,10 @@ body {
 
 .segmented {
   display: flex;
-  gap: 4px;
-  background: var(--bg);
+  gap: 3px;
+  background: #eef3f8;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: 7px;
 }
 
 .segmented button {
@@ -117,17 +118,19 @@ body {
   border: none;
   background: transparent;
   color: var(--muted);
+  font-family: inherit;
   font-size: 11.5px;
-  font-weight: 500;
-  padding: 6px 4px;
-  border-radius: 6px;
+  padding: 5px 4px;
+  border-radius: 5px;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
 
 .segmented button.active {
-  background: #2c303c;
-  color: #fff;
+  background: #ffffff;
+  color: var(--accent);
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(49, 124, 197, 0.16);
 }
 
 .hints {
@@ -142,9 +145,9 @@ kbd {
   display: inline-block;
   padding: 1px 4px;
   border-radius: 4px;
-  background: var(--card);
+  background: #ffffff;
   border: 1px solid var(--border);
-  color: var(--text);
+  color: var(--accent);
   font-size: 10px;
   margin-right: 2px;
 }
