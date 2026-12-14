@@ -99,3 +99,19 @@ chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
 
     return true;
 });
+
+// Optional dev hot-reload: when `bun run dev:ext` is running on 127.0.0.1:3850, reload on rebuild
+let lastDevVersion = null;
+setInterval(async () => {
+    try {
+        const res = await fetch('http://127.0.0.1:3850', { signal: AbortSignal.timeout(500) });
+        if (!res.ok) return;
+        const { version } = await res.json();
+        if (version && lastDevVersion !== null && version !== lastDevVersion) {
+            chrome.runtime.reload();
+        }
+        if (version) lastDevVersion = version;
+    } catch {
+        // Dev watcher not running — ignore silently
+    }
+}, 2000);

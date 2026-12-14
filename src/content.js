@@ -1,6 +1,5 @@
 import Anki from './anki.js';
 import Selector, { Mode, TransType } from './selector.js';
-import VideoSubtitle from './subtitle/subtitle.js';
 import Tooltip from './tooltip.js';
 import Translator from './translator.js';
 
@@ -44,17 +43,6 @@ export class InputManager {
                     this.applySettings(changes.settings.newValue);
                 }
             });
-        }
-
-        if (location.href.includes('youtube')) {
-            this.vidSub = new VideoSubtitle(location.href);
-            const observer = new MutationObserver((_mutations, obs) => {
-                if (document.querySelector('video')) {
-                    void this.vidSub.init();
-                    obs.disconnect();
-                }
-            });
-            observer.observe(document, { childList: true, subtree: true });
         }
 
         document.addEventListener('mouseover', (e) => this.onMouseOver(e));

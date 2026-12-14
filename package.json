@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "bun build src/content.js --outfile dist/content.js --target browser --format iife",
+    "dev:ext": "node scripts/watch.mjs",
     "test": "bun test",
     "test:e2e": "/Users/farha/local/my-global-env/bin/python tests/e2e.py"
   }
