@@ -12,7 +12,11 @@ const BUCK_TO_UNI = {
     J: '\u0686', V: '\u06A4', G: '\u06AF',
 };
 
-const UNI_TO_BUCK = Object.fromEntries(Object.entries(BUCK_TO_UNI).map(([k, v]) => [v, k]));
+const UNI_TO_BUCK = {
+    ...Object.fromEntries(Object.entries(BUCK_TO_UNI).map(([k, v]) => [v, k])),
+    '\u06CC': 'y', // Persian/Farsi Yeh (ی)
+    '\u06A9': 'k', // Persian/Farsi Kaf (ک)
+};
 const HARAKAT = ['F', 'N', 'K', 'a', 'u', 'i', '~', 'o', '`'];
 const HARAKAT_SET = new Set(HARAKAT);
 const HARAKAT_RE = /[FNKaui~o`]/g;

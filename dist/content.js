@@ -173,20 +173,42 @@
       return null;
     }
     getCharRangeUnderPoint(el, x, y) {
-      const t = this.getTextNodeUnderPoint(el, x, y);
-      if (!t)
-        return null;
-      const r = t.ownerDocument.createRange();
-      r.selectNodeContents(t);
-      const n = r.endOffset;
-      for (let i = 0;i < n; i++) {
-        r.setStart(t, i);
-        r.setEnd(t, i + 1);
-        if (this.withinRect(x, y, r.getBoundingClientRect())) {
-          return r;
+      const doc = el?.ownerDocument ?? document;
+      let node = null;
+      let offset = 0;
+      if (typeof doc.caretRangeFromPoint === "function") {
+        const caret = doc.caretRangeFromPoint(x, y);
+        if (caret) {
+          node = caret.startContainer;
+          offset = caret.startOffset;
+        }
+      } else if (typeof doc.caretPositionFromPoint === "function") {
+        const pos = doc.caretPositionFromPoint(x, y);
+        if (pos) {
+          node = pos.offsetNode;
+          offset = pos.offset;
         }
       }
-      return null;
+      if (!node || node.nodeType !== Node.TEXT_NODE)
+        return null;
+      const text = node.nodeValue ?? "";
+      if (!text)
+        return null;
+      let idx = Math.min(offset, text.length - 1);
+      if (idx < 0)
+        return null;
+      if (!this.translator.isArabicChar(text[idx]) && idx > 0 && this.translator.isArabicChar(text[idx - 1])) {
+        idx--;
+      }
+      const r = doc.createRange();
+      r.setStart(node, idx);
+      r.setEnd(node, idx + 1);
+      const rect = r.getBoundingClientRect();
+      const pad = 4;
+      if (rect.width === 0 || rect.height === 0 || x < rect.left - pad || x > rect.right + pad || y < rect.top - pad || y > rect.bottom + pad) {
+        return null;
+      }
+      return r;
     }
     getWordRangeUnderPoint(el, x, y) {
       const r = this.getCharRangeUnderPoint(el, x, y);
@@ -442,7 +464,11 @@
     V: "ڤ",
     G: "گ"
   };
-  var UNI_TO_BUCK = Object.fromEntries(Object.entries(BUCK_TO_UNI).map(([k, v]) => [v, k]));
+  var UNI_TO_BUCK = {
+    ...Object.fromEntries(Object.entries(BUCK_TO_UNI).map(([k, v]) => [v, k])),
+    "ی": "y",
+    "ک": "k"
+  };
   var HARAKAT = ["F", "N", "K", "a", "u", "i", "~", "o", "`"];
   var HARAKAT_SET = new Set(HARAKAT);
   var HARAKAT_RE = /[FNKaui~o`]/g;
@@ -912,19 +938,33 @@ ${s2}`);
   class InputManager {
     constructor() {
       this.mode = Mode.WORD;
-      this.isEnabled = true;
+      this.isEnabled = false;
       this.ttsProvider = "tts";
       this.lastMouseMoveEvent = null;
       this.mouseStillTimeout = null;
+      this._boundMouseOver = (e) => this.onMouseOver(e);
+      this._boundMouseMove = (e) => this.onMouseMove(e);
+      this._boundKeyDown = (e) => void this.onKeyDown(e);
+    }
+    setEnabled(enabled) {
+      if (enabled === this.isEnabled)
+        return;
+      this.isEnabled = enabled;
+      if (enabled) {
+        document.addEventListener("mouseover", this._boundMouseOver);
+        document.addEventListener("mousemove", this._boundMouseMove);
+        document.addEventListener("keydown", this._boundKeyDown);
+      } else {
+        document.removeEventListener("mouseover", this._boundMouseOver);
+        document.removeEventListener("mousemove", this._boundMouseMove);
+        document.removeEventListener("keydown", this._boundKeyDown);
+        clearTimeout(this.mouseStillTimeout);
+        this.selector?.unSelectTarget();
+      }
     }
     applySettings(settings) {
       if (!settings)
         return;
-      if (typeof settings.enabled === "boolean") {
-        this.isEnabled = settings.enabled;
-        if (!this.isEnabled)
-          this.selector?.unSelectTarget();
-      }
       if (typeof settings.mode === "number")
         this.mode = settings.mode;
       if (typeof settings.transMode === "number" && this.translator) {
@@ -932,6 +972,8 @@ ${s2}`);
       }
       if (typeof settings.ttsProvider === "string")
         this.ttsProvider = settings.ttsProvider;
+      if (typeof settings.enabled === "boolean")
+        this.setEnabled(settings.enabled);
     }
     async init() {
       this.translator = new translator_default;
@@ -940,21 +982,19 @@ ${s2}`);
       this.selector = new selector_default(this, this.translator, this.toolTip);
       this.anki = new anki_default(this.translator);
       if (chrome.storage?.local) {
-        chrome.storage.local.get("settings", ({ settings }) => this.applySettings(settings));
+        const { settings } = await chrome.storage.local.get("settings");
+        this.applySettings({ enabled: true, ...settings || {} });
         chrome.storage.onChanged.addListener((changes, area) => {
           if (area === "local" && changes.settings?.newValue) {
             this.applySettings(changes.settings.newValue);
           }
         });
+      } else {
+        this.setEnabled(true);
       }
-      document.addEventListener("mouseover", (e) => this.onMouseOver(e));
-      document.addEventListener("mousemove", (e) => this.onMouseMove(e));
-      document.addEventListener("keydown", (e) => void this.onKeyDown(e));
       chrome.runtime.onMessage.addListener((msg) => {
         if (msg === "toggleExtension") {
-          this.isEnabled = !this.isEnabled;
-          if (!this.isEnabled)
-            this.selector.unSelectTarget();
+          this.setEnabled(!this.isEnabled);
         }
       });
     }
@@ -963,15 +1003,13 @@ ${s2}`);
         return;
       try {
         const doc = e.target.contentWindow.document;
-        doc.addEventListener("mouseover", (ev) => this.onMouseOver(ev));
-        doc.addEventListener("mousemove", (ev) => this.onMouseMove(ev));
-        doc.addEventListener("keydown", (ev) => void this.onKeyDown(ev));
+        doc.addEventListener("mouseover", this._boundMouseOver);
+        doc.addEventListener("mousemove", this._boundMouseMove);
+        doc.addEventListener("keydown", this._boundKeyDown);
         e.target.dataset.listenersSet = "true";
       } catch {}
     }
     onMouseMove(e) {
-      if (!this.isEnabled)
-        return;
       this.lastMouseMoveEvent = e;
       const { clientX: x, clientY: y } = e;
       const curRange = this.selector.currentRange();
@@ -983,11 +1021,11 @@ ${s2}`);
       if (!(e.buttons & 1)) {
         this.mouseStillTimeout = setTimeout(() => {
           this.selector.selectTargetAndPopupTranslate(e.target, e.clientX, e.clientY);
-        }, 100);
+        }, 40);
       }
     }
     async onKeyDown(e) {
-      if (!this.isEnabled || e.metaKey || e.repeat || !this.lastMouseMoveEvent)
+      if (e.metaKey || e.repeat || !this.lastMouseMoveEvent)
         return;
       const m = this.lastMouseMoveEvent;
       switch (e.key) {

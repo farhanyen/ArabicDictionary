@@ -27,6 +27,14 @@ describe('BuckDict (real dictionary tables)', () => {
         expect(vowelled.every((e) => e.word.includes('كِ'))).toBe(true);
     });
 
+    it('normalizes Persian/Farsi Yeh (ی) and Kaf (ک) so words do not split', () => {
+        expect(dict.isArabicChar('ی')).toBe(true);
+        expect(dict.isArabicChar('ک')).toBe(true);
+        const bookFarsiKaf = dict.translateArabicWord('کتاب');
+        expect(bookFarsiKaf.some((e) => e.def.toLowerCase().includes('book'))).toBe(true);
+        expect(() => dict.translateArabicWord('مافیا')).not.toThrow();
+    });
+
     it('rejects non-Arabic words', () => {
         expect(() => dict.translateArabicWord('hello')).toThrow();
     });

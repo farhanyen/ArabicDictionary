@@ -80,20 +80,50 @@ export class Selector {
     }
 
     getCharRangeUnderPoint(el, x, y) {
-        const t = this.getTextNodeUnderPoint(el, x, y);
-        if (!t) return null;
+        const doc = el?.ownerDocument ?? document;
+        let node = null;
+        let offset = 0;
 
-        const r = t.ownerDocument.createRange();
-        r.selectNodeContents(t);
-        const n = r.endOffset;
-        for (let i = 0; i < n; i++) {
-            r.setStart(t, i);
-            r.setEnd(t, i + 1);
-            if (this.withinRect(x, y, r.getBoundingClientRect())) {
-                return r;
+        if (typeof doc.caretRangeFromPoint === 'function') {
+            const caret = doc.caretRangeFromPoint(x, y);
+            if (caret) {
+                node = caret.startContainer;
+                offset = caret.startOffset;
+            }
+        } else if (typeof doc.caretPositionFromPoint === 'function') {
+            const pos = doc.caretPositionFromPoint(x, y);
+            if (pos) {
+                node = pos.offsetNode;
+                offset = pos.offset;
             }
         }
-        return null;
+
+        if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+        const text = node.nodeValue ?? '';
+        if (!text) return null;
+
+        let idx = Math.min(offset, text.length - 1);
+        if (idx < 0) return null;
+        if (!this.translator.isArabicChar(text[idx]) && idx > 0 && this.translator.isArabicChar(text[idx - 1])) {
+            idx--;
+        }
+
+        const r = doc.createRange();
+        r.setStart(node, idx);
+        r.setEnd(node, idx + 1);
+        const rect = r.getBoundingClientRect();
+        const pad = 4;
+        if (
+            rect.width === 0 ||
+            rect.height === 0 ||
+            x < rect.left - pad ||
+            x > rect.right + pad ||
+            y < rect.top - pad ||
+            y > rect.bottom + pad
+        ) {
+            return null;
+        }
+        return r;
     }
 
     getWordRangeUnderPoint(el, x, y) {
