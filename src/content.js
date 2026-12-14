@@ -230,7 +230,7 @@ InputManager.prototype.voiceCurrentSelection = async function() {
     }
 
     console.log('sending\n');
-    await new Promise((resolve) => {
+    const res = await new Promise((resolve) => {
         chrome.runtime.sendMessage({
             contentScriptQuery: "tts",
             text: s,
@@ -238,6 +238,11 @@ InputManager.prototype.voiceCurrentSelection = async function() {
             resolve(response)
         })
     })
+    if (res && res.ok && res.audioDataUrl) {
+        const audio = new Audio(res.audioDataUrl);
+        audio.playbackRate = res.playbackRate || 1.1;
+        await audio.play().catch(() => {});
+    }
 }
 
 InputManager.prototype.voiceCurrentSelectionAzure = async function() {
@@ -262,7 +267,7 @@ InputManager.prototype.voiceCurrentSelectionAzure = async function() {
     }
 
     console.log('sending\n');
-    await new Promise((resolve) => {
+    const res = await new Promise((resolve) => {
         chrome.runtime.sendMessage({
             contentScriptQuery: "tts_azure",
             text: s,
@@ -270,6 +275,11 @@ InputManager.prototype.voiceCurrentSelectionAzure = async function() {
             resolve(response)
         })
     })
+    if (res && res.ok && res.audioDataUrl) {
+        const audio = new Audio(res.audioDataUrl);
+        audio.playbackRate = res.playbackRate || 1.0;
+        await audio.play().catch(() => {});
+    }
 }
 
 let inputManager = new InputManager()

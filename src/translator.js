@@ -59,10 +59,19 @@ Translator.prototype.gTranslateText = async function(s) {
     };
     let paramStr = new URLSearchParams(params);
     let url = apiroot + paramStr;
-    const response = await fetch(url, {method: "GET"});
-    if (response.status != 200)
-        return null;
-    let body = await response.json();
+    let body;
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+        const res = await new Promise((resolve) => {
+            chrome.runtime.sendMessage({ contentScriptQuery: "gtranslate", url }, resolve);
+        });
+        if (!res || !res.ok) return null;
+        body = res.body;
+    } else {
+        const response = await fetch(url, {method: "GET"});
+        if (response.status != 200)
+            return null;
+        body = await response.json();
+    }
     let tlist = body["sentences"].map(s => s["trans"]);
 
     return tlist;

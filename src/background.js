@@ -1,169 +1,18 @@
-// import { PitchShifter } from 'soundtouchjs';
-function isPdfDownloadable(details) {
-  if (details.url.includes('pdfjs.action=download')) {
-    return true;
-  }
-}
-
-function getHeaderByName(headers, headerName) {
-  for (var i = 0; i < headers.length; i++) {
-    var header = headers[i];
-    if (header.name.toLowerCase() === headerName) {
-      return header;
+function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
     }
-  }
-  return null;
-}
-
-function getHeadersWithContentDispositionAttachment(details) {
-  let headers = details.responseHeaders;
-  let cdHeader = getHeaderByName(headers, 'content-disposition');
-  if (!cdHeader) {
-    cdHeader = {
-      name: 'Content-Disposition',
-    };
-    headers.push(cdHeader);
-  }
-
-  if (!/^attachment/i.test(cdHeader.value)) {
-    cdHeader.value = 'attachment' + cdHeader.value.replace(/^[^;]+/i, '');
-    return {
-      responseHeaders: headers,
-    };
-  }
-  return undefined;
-}
-
-function isPdfFile(details) {
-  var header = getHeaderByName(details.responseHeaders, 'content-type');
-  if (header) {
-    var headerValue = header.value.toLowerCase().split(';', 1)[0].trim();
-    if (headerValue === 'application/pdf') {
-      return true;
-    }
-    if (headerValue === 'application/octet-stream') {
-      if (details.url.toLowerCase().indexOf('.pdf') > 0) {
-        return true;
-      }
-      var cdHeader = getHeaderByName(
-          details.responseHeaders,
-          'content-disposition'
-      );
-      if (cdHeader && /\.pdf(["']|$)/i.test(cdHeader.value)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-chrome.webRequest.onHeadersReceived.addListener(
-    function (details) {
-        if (!isPdfFile(details)) {
-          return;
-        }
-        if (isPdfDownloadable(details)) {
-          return getHeadersWithContentDispositionAttachment(details);
-        }
-
-        let url = details.url;
-        chrome.tabs.update(details.tabId, {
-          url: chrome.runtime.getURL(
-              `/pdf.js/web/viewer.html?file=${encodeURIComponent(url)}`
-          ),
-        });
-    },
-    {
-      urls: ['<all_urls>'],
-      types: ['main_frame', 'sub_frame'],
-    },
-    ['blocking', 'responseHeaders']
-);
-
-chrome.webRequest.onBeforeRequest.addListener(
-    function (details) {
-        let url = details.url;
-
-        if (details.url.match(/file:\/\/.*.epub/) != null) {
-          chrome.tabs.update({
-            url: chrome.runtime.getURL(
-                `/epub.js/viewer/viewer.html?file=${encodeURIComponent(url)}`
-            ),
-          });
-          return;
-        }
-
-        chrome.tabs.update({
-          url: chrome.runtime.getURL(
-              `/pdf.js/web/viewer.html?file=${encodeURIComponent(url)}`
-          ),
-        });
-    },
-    {
-      urls: [
-        'file://*/*.EPUB',
-        'file://*/*.epub',
-        'file://*/*.pdf',
-        'file://*/*.PDF',
-      ],
-      types: ['main_frame', 'sub_frame'],
-    },
-    ['blocking']
-);
-
-
-
-// chrome.storage.sync.get('ison', function (items) {}
-
-// function updateIcon() {
-//   let isOn;
-//   chrome.storage.sync.get('ison', function (items) {
-//     if (!chrome.runtime.error) {
-//       isOn = items.ison;
-//       if (typeof isOn === 'undefined') {
-//         isOn = true;
-//       }
-//       console.log(isOn);
-//       if (isOn) {
-//         chrome.browserAction.setIcon({ path: 'img/translation_off_16.png' });
-//         chrome.storage.sync.set({
-//           ison: false,
-//         });
-//       } else {
-//         chrome.browserAction.setIcon({ path: 'img/translation_16.png' });
-//         chrome.storage.sync.set({
-//           ison: true,
-//         });
-//       }
-//     }
-//   });
-// }
-//
-// chrome.browserAction.onClicked.addListener(updateIcon);
-
-
-// chrome.identity.getProfileUserInfo({'accountStatus': 'ANY'}, function(info) {
-//     let email = info.email;
-//     console.log(info);
-//     document.querySelector('textarea').value=JSON.stringify(info);
-// });
-
-async function playAudio(audioBuf, spd) {
-    const ctx = new AudioContext();
-    let audio = await ctx.decodeAudioData(audioBuf);
-
-    const playSound = ctx.createBufferSource();
-    playSound.buffer = audio;
-    playSound.playbackRate.value = spd;
-    playSound.connect(ctx.destination);
-    playSound.start(ctx.currentTime);
+    return btoa(binary);
 }
 
 const subscriptionKey = 'be18db73754841b1a57106172cc0e30d';
 const serviceRegion = 'eastus';
 const ttsEndpoint = `https://${serviceRegion}.tts.speech.microsoft.com/cognitiveservices/v1`;
 
-function textToSpeech(text) {
+function textToSpeechAzure(text) {
     const body = `<speak version='1.0' xml:lang='ar-SA'><voice xml:lang='ar-SA' xml:gender='Male' name='ar-SA-HamedNeural'>
                         <prosody rate='0.9'>
                             ${text}
@@ -176,43 +25,58 @@ function textToSpeech(text) {
             'Content-Type': 'application/ssml+xml',
             'X-Microsoft-OutputFormat': 'audio-16khz-64kbitrate-mono-mp3'
         },
-        body: body
-    }).then(response => response.arrayBuffer());
+        body
+    }).then((response) => {
+        if (!response.ok) throw new Error(`Azure TTS HTTP ${response.status}`);
+        return response.arrayBuffer();
+    });
 }
-chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
-    (async function () {
-        if (req.contentScriptQuery == "tts") {
-            const apiroot = "https://translate.googleapis.com/translate_tts?";
-            let params = {
-                client: "gtx",
-                ie: "UTF-8",
-                tl: "ar",
-                tk: "435555.435555",
-                q: req.text
-            };
-            const paramStr = new URLSearchParams(params);
-            const url = apiroot + paramStr;
 
-            let response = await fetch(url, {method: "GET"});
-            if (response.status != 200) {
-                sendResponse();
+chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
+    (async () => {
+        try {
+            if (req.contentScriptQuery === 'gtranslate') {
+                const response = await fetch(req.url, { method: 'GET' });
+                if (!response.ok) {
+                    sendResponse({ ok: false, status: response.status });
+                    return;
+                }
+                const body = await response.json();
+                sendResponse({ ok: true, body });
                 return;
             }
 
-            let audioBuf = await response.arrayBuffer();
-            await playAudio(audioBuf, 1.1);
+            if (req.contentScriptQuery === 'tts') {
+                const params = new URLSearchParams({
+                    client: 'tw-ob',
+                    ie: 'UTF-8',
+                    tl: 'ar',
+                    q: req.text
+                });
+                const url = `https://translate.google.com/translate_tts?${params.toString()}`;
+                const response = await fetch(url, { method: 'GET' });
+                if (!response.ok) {
+                    sendResponse({ ok: false, status: response.status });
+                    return;
+                }
+                const audioBuf = await response.arrayBuffer();
+                const audioDataUrl = `data:audio/mpeg;base64,${arrayBufferToBase64(audioBuf)}`;
+                sendResponse({ ok: true, audioDataUrl, playbackRate: 1.1 });
+                return;
+            }
 
-            sendResponse();
-        }
-        if (req.contentScriptQuery == "tts_azure") {
-            let buffer = await textToSpeech(req.text);
+            if (req.contentScriptQuery === 'tts_azure') {
+                const buffer = await textToSpeechAzure(req.text);
+                const audioDataUrl = `data:audio/mpeg;base64,${arrayBufferToBase64(buffer)}`;
+                sendResponse({ ok: true, audioDataUrl, playbackRate: 1.0 });
+                return;
+            }
 
-            await playAudio(buffer, 1);
-
-            sendResponse();
+            sendResponse({ ok: false, error: 'Unknown query' });
+        } catch (err) {
+            sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
         }
     })();
 
     return true;
 });
-
