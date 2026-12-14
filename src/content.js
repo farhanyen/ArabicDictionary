@@ -1,293 +1,184 @@
-import Translator from './translator.js';
 import Anki from './anki.js';
-import VideoSubtitle from './subtitle/subtitle.js'
-import Tooltip from './tooltip.js'
-import Selector from './selector.js'
+import Selector, { Mode, TransType } from './selector.js';
+import VideoSubtitle from './subtitle/subtitle.js';
+import Tooltip from './tooltip.js';
+import Translator from './translator.js';
 
-// if (typeof browser == "undefined") {
-    // browser = chrome
-// }
+const PHRASE_END_PUNC = ['.', '!', '؟', ':', '،', ',', '—'];
 
-const TransMode = ({
-    RAWGTRANSLATE: 0,
-    GTRANSLATE: 1,
-    GPT: 2
-})
+export class InputManager {
+    constructor() {
+        this.mode = Mode.WORD;
+        this.isEnabled = true;
+        this.lastMouseMoveEvent = null;
+        this.mouseStillTimeout = null;
+    }
 
-const Mode = ({
-    WORD: 0,
-    PHRASE: 1,
-    SENTENCE: 2
-})
-const TransType = {
-    TEXT: 0,
-    TRANSLIST: 1
-}
-function InputManager() {
-}
+    async init() {
+        // Single shared Translator + Tooltip instance across Selector and Anki
+        this.translator = new Translator();
+        await this.translator.init();
 
-InputManager.prototype.init = async function() {
-    console.log("Start Import")
-    console.log("contentscript test")
+        this.toolTip = new Tooltip();
+        this.selector = new Selector(this, this.translator, this.toolTip);
+        this.anki = new Anki(this.translator);
 
-    this.mode = Mode.WORD
+        if (location.href.includes('youtube')) {
+            this.vidSub = new VideoSubtitle(location.href);
+            const observer = new MutationObserver((_mutations, obs) => {
+                if (document.querySelector('video')) {
+                    void this.vidSub.init();
+                    obs.disconnect();
+                }
+            });
+            observer.observe(document, { childList: true, subtree: true });
+        }
 
-    this.translator = new Translator()
-    await this.translator.init()
+        document.addEventListener('mouseover', (e) => this.onMouseOver(e));
+        document.addEventListener('mousemove', (e) => this.onMouseMove(e));
+        document.addEventListener('keydown', (e) => void this.onKeyDown(e));
 
-    this.selector = new Selector(this)
-    await this.selector.init()
-
-    this.anki = new Anki(this)
-    await this.anki.init()
-
-    if (location.href.includes("youtube")) {
-        console.log("Init VidSub")
-        this.vidSub = new VideoSubtitle(location.href);
-        const observer = new MutationObserver((mutations, obs) => {
-            const videoElement = document.querySelector('video');
-            if (videoElement) {
-                this.vidSub.init();
-                obs.disconnect(); // Stop observing if no longer needed
+        chrome.runtime.onMessage.addListener((msg) => {
+            if (msg === 'toggleExtension') {
+                this.isEnabled = !this.isEnabled;
+                if (!this.isEnabled) this.selector.unSelectTarget();
             }
         });
-
-        observer.observe(document, { childList: true, subtree: true });
     }
-    
-    this.toolTip = new Tooltip();
 
-    document.addEventListener("mouseover", this.onMouseOver.bind(this))
-    document.addEventListener("mousemove", this.onMouseMove.bind(this))
-    document.addEventListener("keydown", this.onKeyDown.bind(this));
-
-    chrome.runtime.onMessage.addListener(msg => {
-        if (msg === "toggleExtension") {
-            console.log("success")
-            this.isEnabled = !this.isEnabled
-        }
-    });
-}
-
-InputManager.prototype.onMouseOver = function(e) {
-    if (e.target.tagName == "IFRAME") {
-        // clearTimeout(this.mouseStillTimeout);
-
-        if (!('listenersSet' in e.target.dataset)) {
-            e.target.contentWindow.document.addEventListener("mouseover", this.onMouseOver.bind(this));
-            e.target.contentWindow.document.addEventListener("mousemove", this.onMouseMove.bind(this));
-            e.target.contentWindow.document.addEventListener("keydown", this.onKeyDown.bind(this));
+    onMouseOver(e) {
+        if (e.target.tagName !== 'IFRAME' || 'listenersSet' in e.target.dataset) return;
+        try {
+            const doc = e.target.contentWindow.document;
+            doc.addEventListener('mouseover', (ev) => this.onMouseOver(ev));
+            doc.addEventListener('mousemove', (ev) => this.onMouseMove(ev));
+            doc.addEventListener('keydown', (ev) => void this.onKeyDown(ev));
             e.target.dataset.listenersSet = 'true';
+        } catch {
+            // Cross-origin iframe — handled by all_frames content script
         }
     }
-}
 
-InputManager.prototype.onMouseMove = function(e) {
-    this.lastMouseMoveEvent = e;
-    let x = e.clientX, y = e.clientY;
-    if (this.selector.currentRange() && this.withinRange(x, y, this.selector.currentRange()))
-        return;
+    onMouseMove(e) {
+        if (!this.isEnabled) return;
+        this.lastMouseMoveEvent = e;
+        const { clientX: x, clientY: y } = e;
+        const curRange = this.selector.currentRange();
 
-    if (this.selector.currentRange() && !this.withinRange(x, y, this.selector.currentRange()))
-        this.selector.unSelectTarget();
+        if (curRange && this.withinRange(x, y, curRange)) return;
+        if (curRange) this.selector.unSelectTarget();
 
-    clearTimeout(this.mouseStillTimeout);
-    if (!(e.buttons & 1))
-        this.mouseStillTimeout = setTimeout(this.onMouseStill.bind(this), 100, e);
-}
-
-InputManager.prototype.onMouseStill = function(e) {
-    this.selector.selectTargetAndPopupTranslate(e.target, e.clientX, e.clientY);
-}
-
-InputManager.prototype.onKeyDown = async function(e)  {
-    if (e.metaKey || e.repeat)
-        return;
-
-    let m_e = this.lastMouseMoveEvent;
-    switch (e.key) {
-        case 'a':
-            let curWord = this.selector.wordUnderPoint(m_e.target, m_e.clientX, m_e.clientY)
-            let curSentence = this.selector.sentenceUnderPoint(m_e.target, m_e.clientX, m_e.clientY)
-
-            await this.anki.addNote(curWord, curSentence);
-            this.toolTip.appendHTML("<p>Anki Card Created!</p>")
-            break;
-        case 'y': {
-            let curWord = this.selector.wordUnderPoint(m_e.target, m_e.clientX, m_e.clientY)
-            let curSentence = this.selector.sentenceUnderPoint(m_e.target, m_e.clientX, m_e.clientY)
-
-            let video = document.querySelector(".video-stream");
-            let canvas = document.createElement("canvas");
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
-            let ctx = canvas.getContext("2d");
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            let imageURL = canvas.toDataURL('image/png');
-            imageURL = imageURL.slice(22);
-            await this.anki.addNote(curWord, curSentence, imageURL);
-            this.toolTip.appendHTML("<p>Anki Card Created!</p>")
-
-            // let title = document.querySelector("h1.style-scope.ytd-watch-metadata");
-            // let virtualLink = document.createElement("a");
-            // virtualLink.href = imageURL;
-            // virtualLink.download = `${title}`;
-            // virtualLink.click();
-            // virtualLink.remove();
-        }
-        case 'w':
-            if (this.mode == Mode.WORD)
-                return;
-            else
-                this.mode = Mode.WORD;
-
-            this.selector.unSelectTarget();
-            this.selector.selectTargetAndPopupTranslate(m_e.target, m_e.clientX, m_e.clientY);
-            break;
-        case 'c':
-            if (this.mode == Mode.PHRASE)
-                this.mode = Mode.WORD;
-            else
-                this.mode = Mode.PHRASE;
-
-            this.selector.unSelectTarget();
-            this.selector.selectTargetAndPopupTranslate(m_e.target, m_e.clientX, m_e.clientY);
-            break;
-        case 's':
-            if (this.mode == Mode.SENTENCE)
-                this.mode = Mode.WORD;
-            else
-                this.mode = Mode.SENTENCE;
-
-            this.selector.unSelectTarget();
-            this.selector.selectTargetAndPopupTranslate(m_e.target, m_e.clientX, m_e.clientY);
-            break;
-        case 'g': {
-            if (this.mode != Mode.WORD)
-                return;
-
-            let el = m_e.target;
-            let x = m_e.x;
-            let y = m_e.y;
-            this.targetRange = this.selector.getTargetRange(el, x, y);
-            if (this.targetRange == null)
-                return;
-
-            if (this.selector.checkTargetLanguage() == false)
-                return;
-
-            // this.selectRange(this.targetRange);
-            let s = this.selector.targetRange.toString();
-            let transWord = await this.translator.gTranslateWord(s);
-            let transData = {transType:TransType.TEXT, transContent: transWord};
-
-            this.selector.displayTranslation(el, transData);
-            break;
-        }
-        case 'v':
-            this.voiceCurrentSelection();
-            break;
-        case 'b': {
-            this.voiceCurrentSelectionAzure();
-            break;
+        clearTimeout(this.mouseStillTimeout);
+        if (!(e.buttons & 1)) {
+            this.mouseStillTimeout = setTimeout(() => {
+                void this.selector.selectTargetAndPopupTranslate(e.target, e.clientX, e.clientY);
+            }, 100);
         }
     }
-}
 
-// Handlers -----------------------------------------------------------------------------------------------------------
+    async onKeyDown(e) {
+        if (!this.isEnabled || e.metaKey || e.repeat || !this.lastMouseMoveEvent) return;
+        const m = this.lastMouseMoveEvent;
 
-InputManager.prototype.withinRect = function(x, y, rect) {
-    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-}
-
-InputManager.prototype.withinRange = function(x, y, range) {
-    for (let r of range.getClientRects()) {
-        if (this.withinRect(x, y, r))
-            return true;
+        switch (e.key) {
+            case 'a': {
+                const word = this.selector.wordUnderPoint(m.target, m.clientX, m.clientY);
+                const sentence = this.selector.sentenceUnderPoint(m.target, m.clientX, m.clientY);
+                if (!word || !sentence) return;
+                await this.anki.addNote(word, sentence);
+                this.toolTip.appendHTML('<p>Anki Card Created!</p>');
+                break;
+            }
+            case 'y': {
+                const word = this.selector.wordUnderPoint(m.target, m.clientX, m.clientY);
+                const sentence = this.selector.sentenceUnderPoint(m.target, m.clientX, m.clientY);
+                const video = document.querySelector('.video-stream');
+                if (!word || !sentence || !video) return;
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                const imageURL = canvas.toDataURL('image/png').slice(22);
+                await this.anki.addNote(word, sentence, imageURL);
+                this.toolTip.appendHTML('<p>Anki Card Created!</p>');
+                break;
+            }
+            case 'w':
+                if (this.mode === Mode.WORD) return;
+                this.mode = Mode.WORD;
+                this.selector.unSelectTarget();
+                await this.selector.selectTargetAndPopupTranslate(m.target, m.clientX, m.clientY);
+                break;
+            case 'c':
+                this.mode = this.mode === Mode.PHRASE ? Mode.WORD : Mode.PHRASE;
+                this.selector.unSelectTarget();
+                await this.selector.selectTargetAndPopupTranslate(m.target, m.clientX, m.clientY);
+                break;
+            case 's':
+                this.mode = this.mode === Mode.SENTENCE ? Mode.WORD : Mode.SENTENCE;
+                this.selector.unSelectTarget();
+                await this.selector.selectTargetAndPopupTranslate(m.target, m.clientX, m.clientY);
+                break;
+            case 'g': {
+                if (this.mode !== Mode.WORD) return;
+                const range = this.selector.getTargetRange(m.target, m.clientX, m.clientY);
+                if (!range) return;
+                this.selector.targetRange = range;
+                if (!this.selector.checkTargetLanguage()) return;
+                this.selector.selectRange(range);
+                const transWord = await this.translator.gTranslateWord(range.toString());
+                this.selector.displayTranslation(m.target, { transType: TransType.TEXT, transContent: transWord });
+                break;
+            }
+            case 'v':
+                await this.voiceCurrentSelection('tts');
+                break;
+            case 'b':
+                await this.voiceCurrentSelection('tts_azure');
+                break;
+        }
     }
-    return false;
-}
 
-InputManager.prototype.voiceCurrentSelection = async function() {
-    if (this.selector.currentRange() == null)
-        return;
+    withinRect(x, y, rect) {
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    }
 
-    let s = this.selector.currentText();
+    withinRange(x, y, range) {
+        for (const r of range.getClientRects()) {
+            if (this.withinRect(x, y, r)) return true;
+        }
+        return false;
+    }
 
-    let excludeChars = ["«","»","\""]
-    s = s.replace(new RegExp(excludeChars.join('|'), 'g'), '')
-
-    if (this.mode != Mode.WORD) {
-        let harakatUni = this.translator.detransliterate(this.translator.harakat.join(''));
-        let phraseEndPunc = [".", "!", "؟", ":", "،", ",", "—"];
-        for (let i = 0; i < s.length; i++) {
-            if (i == s.length-1 || phraseEndPunc.includes(s[i+1])) {
-                if (harakatUni.includes(s[i])) {
-                    s = s.slice(0, i) + this.translator.detransliterate('o') + s.slice(i+1)
+    prepareSpeechText(text) {
+        let s = text.replace(/[«»"]/g, '');
+        if (this.mode !== Mode.WORD) {
+            const harakatUni = this.translator.detransliterate(this.translator.harakat.join(''));
+            const sukun = this.translator.detransliterate('o');
+            const chars = [...s];
+            for (let i = 0; i < chars.length; i++) {
+                if (i === chars.length - 1 || PHRASE_END_PUNC.includes(chars[i + 1])) {
+                    if (harakatUni.includes(chars[i])) chars[i] = sukun;
                 }
             }
+            s = chars.join('');
+        }
+        return s;
+    }
+
+    async voiceCurrentSelection(query) {
+        if (!this.selector.currentRange()) return;
+        const text = this.prepareSpeechText(this.selector.currentText());
+        const res = await new Promise((resolve) => {
+            chrome.runtime.sendMessage({ contentScriptQuery: query, text }, resolve);
+        });
+        if (res?.ok && res.audioDataUrl) {
+            const audio = new Audio(res.audioDataUrl);
+            audio.playbackRate = res.playbackRate || 1.0;
+            await audio.play().catch(() => {});
         }
     }
-
-    console.log('sending\n');
-    const res = await new Promise((resolve) => {
-        chrome.runtime.sendMessage({
-            contentScriptQuery: "tts",
-            text: s,
-        }, (response) => {
-            resolve(response)
-        })
-    })
-    if (res && res.ok && res.audioDataUrl) {
-        const audio = new Audio(res.audioDataUrl);
-        audio.playbackRate = res.playbackRate || 1.1;
-        await audio.play().catch(() => {});
-    }
 }
 
-InputManager.prototype.voiceCurrentSelectionAzure = async function() {
-    if (this.selector.currentRange() == null)
-        return;
-
-    let s = this.selector.currentText();
-
-    let excludeChars = ["«","»","\""]
-    s = s.replace(new RegExp(excludeChars.join('|'), 'g'), '')
-
-    if (this.mode != Mode.WORD) {
-        let harakatUni = this.translator.detransliterate(this.translator.harakat.join(''));
-        let phraseEndPunc = [".", "!", "؟", ":", "،", ",", "—"];
-        for (let i = 0; i < s.length; i++) {
-            if (i == s.length-1 || phraseEndPunc.includes(s[i+1])) {
-                if (harakatUni.includes(s[i])) {
-                    s = s.slice(0, i) + this.translator.detransliterate('o') + s.slice(i+1)
-                }
-            }
-        }
-    }
-
-    console.log('sending\n');
-    const res = await new Promise((resolve) => {
-        chrome.runtime.sendMessage({
-            contentScriptQuery: "tts_azure",
-            text: s,
-        }, (response) => {
-            resolve(response)
-        })
-    })
-    if (res && res.ok && res.audioDataUrl) {
-        const audio = new Audio(res.audioDataUrl);
-        audio.playbackRate = res.playbackRate || 1.0;
-        await audio.play().catch(() => {});
-    }
-}
-
-let inputManager = new InputManager()
-inputManager.init();
-
-function printSelectedText()  {
-    let text = window.getSelection().toString()
-    console.log(`Selected Text: ${text}`)
-}
-
-// setInterval(printSelectedText, 1000);
+const inputManager = new InputManager();
+void inputManager.init();

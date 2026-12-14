@@ -1,244 +1,189 @@
 import BuckDict from './buckdict.js';
 import Scanner from './scanner.js';
-import Gpt from './gpt.js';
 
-// let isNodeJS = typeof window === 'undefined'
-// if (isNodeJS) {
-//     globalThis.fetch = (await import("node-fetch")).default;
-//     globalThis.Headers = (await import("node-fetch")).Headers;
-// }
-
-const TransMode = ({
+export const TransMode = {
     RAWGTRANSLATE: 0,
     GTRANSLATE: 1,
-    GPT: 2
-})
-function Translator() {
-}
+};
 
-Translator.prototype.init = async function() {
-    this.buckDict = new BuckDict()
-    await this.buckDict.init()
+export class Translator {
+    constructor({ readFile } = {}) {
+        this.buckDict = new BuckDict(readFile);
+        this.transMode = TransMode.GTRANSLATE;
+        this.harakat = this.buckDict.harakat;
+        this.transliterate = this.buckDict.transliterate.bind(this.buckDict);
+        this.detransliterate = this.buckDict.detransliterate.bind(this.buckDict);
+    }
 
-    this.harakat = this.buckDict.harakat
-    this.transliterate = this.buckDict.transliterate.bind(this.buckDict)
-    this.detransliterate = this.buckDict.detransliterate.bind(this.buckDict)
+    async init() {
+        await this.buckDict.init();
+    }
 
-    this.gpt = new Gpt();
+    isArabicChar(c) {
+        return this.buckDict.isArabicChar(c);
+    }
 
-    this.transMode = TransMode.GTRANSLATE;
-}
+    translateArabicWord(uniWord) {
+        return this.buckDict.translateArabicWord(uniWord);
+    }
 
-Translator.prototype.isArabicChar = function(c) {
-    return this.buckDict.isArabicChar(c);
-}
-
-Translator.prototype.translateArabicWord = function(uniWord) {
-    return this.buckDict.translateArabicWord(uniWord);
-}
-
-Translator.prototype.gTranslateRaw = async function(s) {
-    s = s.replace(/[\n\t]/g, "");
-    s = s.replace(/ +/g, " ").trim();
-
-    let tList = await this.gTranslateText(s);
-
-    return tList.join("");
-}
-
-Translator.prototype.gTranslateText = async function(s) {
-    let apiroot = "https://translate.googleapis.com/translate_a/single?"
-    let params = {
-        client: "gtx",
-        sl: "ar",
-        tl: "en",
-        dt: "t",
-        dj: "1",
-        tk: "435555.435555",
-        q: s
-    };
-    let paramStr = new URLSearchParams(params);
-    let url = apiroot + paramStr;
-    let body;
-    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-        const res = await new Promise((resolve) => {
-            chrome.runtime.sendMessage({ contentScriptQuery: "gtranslate", url }, resolve);
+    async gTranslateText(s) {
+        const params = new URLSearchParams({
+            client: 'gtx',
+            sl: 'ar',
+            tl: 'en',
+            dt: 't',
+            dj: '1',
+            tk: '435555.435555',
+            q: s,
         });
-        if (!res || !res.ok) return null;
-        body = res.body;
-    } else {
-        const response = await fetch(url, {method: "GET"});
-        if (response.status != 200)
-            return null;
-        body = await response.json();
-    }
-    let tlist = body["sentences"].map(s => s["trans"]);
+        const url = `https://translate.googleapis.com/translate_a/single?${params}`;
 
-    return tlist;
-}
+        let body;
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            const res = await new Promise((resolve) => {
+                chrome.runtime.sendMessage({ contentScriptQuery: 'gtranslate', url }, resolve);
+            });
+            if (!res?.ok) return null;
+            body = res.body;
+        } else {
+            const response = await fetch(url, { method: 'GET' });
+            if (!response.ok) return null;
+            body = await response.json();
+        }
 
-Translator.prototype.gTranslateWord = async function(s) {
-    let tlist = await this.gTranslateText(s);
-    return tlist[0];
-}
-
-Translator.prototype.gTranslatePhrase = async function(s) {
-    s = s.replace(/\s+/g,' ')
-
-    let excludeChars = ["«","»"]
-    s = s.replace(new RegExp(excludeChars.join('|'), 'g'), '')
-
-    let tList = await this.gTranslateText(s);
-    return tList[0];
-}
-
-
-Translator.prototype.concatGTransList = function(slist) {
-    slist = slist.map((s) => s.trim());
-
-    for (let i = 1; i < slist.length; i++) {
-        if (slist[i][0] == slist[i][0].toLowerCase())
-            slist[i-1] = slist[i-1].slice(0, -1) + ","
-        else
-            slist[i-1] = slist[i-1].slice(0, -1) + "."
+        return (body.sentences ?? []).map((item) => item.trans);
     }
 
-    return slist.join(" ");
-}
-
-Translator.prototype.gTranslateSentence = async function(s) {
-    s = s.replace(/\s+/g,' ').trim()
-    let ar_end_clause = ["،", ":"]
-    s = s.replace(new RegExp(`([${ar_end_clause.join('')}])([^ ])`, 'g'), "$1 $2")
-
-
-    let s1 = s.replace(/«|»/g, ''), s2 = s;
-    let [tList1, tList2] = await Promise.all([
-        this.gTranslateText(s1),
-        this.gTranslateText(s2)
-    ])
-
-    let t1 = this.concatGTransList(tList1);
-    let t2 = this.concatGTransList(tList2);
-
-    let pt1 = new Scanner(t1, false);
-    pt1.scanChunks();
-    let pt2 = new Scanner(t2, false);
-    pt2.scanChunks();
-
-    if (pt1.firstMidPeriodChunk != -1) {
-        return this.spliceAtPeriodThenReTranslate(s1, pt1);
-    } else if (pt2.firstMidPeriodChunk != -1) {
-        return this.spliceAtPeriodThenReTranslate(s2, pt2);
+    async gTranslateRaw(s) {
+        const cleaned = s.replace(/[\n\t]/g, '').replace(/ +/g, ' ').trim();
+        const tList = await this.gTranslateText(cleaned);
+        return tList ? tList.join('') : '';
     }
 
-    let t = t1;
+    async gTranslateWord(s) {
+        const tList = await this.gTranslateText(s);
+        return tList?.[0] ?? '';
+    }
 
-    let colonNum = 0; let breakColonFound = false;
-    for (let i = 0; i < t.length; i++) {
-        if (t[i] == ":") {
-            colonNum++;
-            if (i < t.length-2 && t[i+2] == t[i+2].toUpperCase()) {
-                breakColonFound = true;
+    async gTranslatePhrase(s) {
+        const cleaned = s.replace(/\s+/g, ' ').replace(/[«»]/g, '').trim();
+        const tList = await this.gTranslateText(cleaned);
+        return tList ? tList.join('') : '';
+    }
+
+    concatGTransList(slist) {
+        if (!slist || slist.length === 0) return '';
+        const list = slist.map((s) => s.trim()).filter(Boolean);
+        for (let i = 1; i < list.length; i++) {
+            const isLower = list[i][0] === list[i][0].toLowerCase();
+            list[i - 1] = list[i - 1].slice(0, -1) + (isLower ? ',' : '.');
+        }
+        return list.join(' ');
+    }
+
+    async gTranslateSentence(s) {
+        const normalized = s
+            .replace(/\s+/g, ' ')
+            .trim()
+            .replace(/([،:])([^ ])/g, '$1 $2');
+
+        const s1 = normalized.replace(/[«»]/g, '');
+        const s2 = normalized;
+        const [tList1, tList2] = await Promise.all([
+            this.gTranslateText(s1),
+            s1 === s2 ? Promise.resolve(null) : this.gTranslateText(s2),
+        ]);
+
+        const t1 = this.concatGTransList(tList1);
+        const t2 = tList2 ? this.concatGTransList(tList2) : t1;
+
+        const pt1 = new Scanner(t1, false);
+        pt1.scanChunks();
+        const pt2 = new Scanner(t2, false);
+        pt2.scanChunks();
+
+        if (pt1.firstMidPeriodChunk !== -1) {
+            return this.spliceAtPeriodThenReTranslate(s1, pt1);
+        }
+        if (pt2.firstMidPeriodChunk !== -1) {
+            return this.spliceAtPeriodThenReTranslate(s2, pt2);
+        }
+
+        let colonNum = 0;
+        let breakColonFound = false;
+        for (let i = 0; i < t1.length; i++) {
+            if (t1[i] === ':') {
+                colonNum++;
+                if (i < t1.length - 2 && t1[i + 2] === t1[i + 2].toUpperCase() && t1[i + 2] !== t1[i + 2].toLowerCase()) {
+                    breakColonFound = true;
+                    break;
+                }
+            }
+        }
+
+        if (breakColonFound) {
+            const breakColonIndex = normalized.split(':', colonNum).join(':').length;
+            const modS = (normalized.slice(0, breakColonIndex + 1) + '\n' + normalized.slice(breakColonIndex + 1)).replace(/[«»]/g, '');
+            return this.concatGTransList(await this.gTranslateText(modS));
+        }
+
+        return t1;
+    }
+
+    async spliceAtPeriodThenReTranslate(s, pt) {
+        let breakChunk = pt.firstMidPeriodChunk;
+        if (pt.chunks[breakChunk]?.endsWith('.') && breakChunk < pt.chunks.length - 1) {
+            breakChunk++;
+        }
+
+        const pa = new Scanner(s, true);
+        pa.scanChunks();
+
+        const arClauses = [];
+        let clauseChunks = [];
+        let breakClause = -1;
+        for (let i = 0; i < pa.chunks.length; i++) {
+            clauseChunks.push(pa.chunks[i]);
+            if (pa.chunks[i].endsWith('،') || i === pa.chunks.length - 1) {
+                arClauses.push(clauseChunks.join(' '));
+                clauseChunks = [];
+                if (breakClause === -1 && i >= breakChunk) {
+                    breakClause = arClauses.length - 1;
+                }
+            }
+        }
+
+        if (arClauses.length < 2) {
+            return this.gTranslateRaw(s);
+        }
+
+        let lastLongClause = arClauses.length - 1;
+        for (let i = arClauses.length - 1; i >= 0; i--) {
+            if (arClauses[i].split(' ').length > 3) {
+                lastLongClause = i;
                 break;
             }
         }
-    }
-    if (breakColonFound) {
-        let breakColonIndex = s.split(":", colonNum).join(":").length;
 
-        let modS = s.slice(0, breakColonIndex+1) + "\n" + s.slice(breakColonIndex+1);
+        breakClause = Math.max(1, Math.min(breakClause === -1 ? 1 : breakClause, lastLongClause));
 
-        modS = modS.replace(/«|»/g, '')
-
-        let tList = await this.gTranslateText(modS);
-        let t = this.concatGTransList(tList)
-        return t;
+        const s1 = arClauses.slice(0, breakClause).join(' ').replace(/،$/, '') + '.';
+        const s2 = arClauses.slice(breakClause).join(' ');
+        const tList = await this.gTranslateText(`${s1}\n${s2}`);
+        return this.concatGTransList(tList);
     }
 
-    return t;
-}
-
-Translator.prototype.spliceClausesThenReTranslate = async function(s) {
-    let clauses = s.split("،");
-    clauses = clauses.map(c => c+"،");
-    clauses[clauses.length-1] = clauses[clauses.length-1].slice(0, -1)
-
-    let longClauses = []; let clause = "";
-    for (let i = 0; i < clauses.length-1; i++) {
-        clause += clauses[i];
-        if (clauses[i+1].split(" ").length > 3) {
-            longClauses.push(clause);
-            clause = "";
+    async translateArabicSentence(s) {
+        if (this.transMode === TransMode.RAWGTRANSLATE) {
+            return this.gTranslateRaw(s);
         }
-    }
-    clause += clauses[clauses.length-1];
-    longClauses.push(clause);
-
-    let modS = longClauses.join(". ");
-    let tList = await this.gTranslateText(modS);
-    let newT = this.concatGTransList(tList);
-    return newT;
-}
-
-Translator.prototype.spliceAtPeriodThenReTranslate = async function (s, pt) {
-    let breakChunk = pt.firstMidPeriodChunk;
-    if (pt.chunks[pt.firstMidPeriodChunk].slice(-1) == "." && pt.firstMidPeriodChunk < pt.chunks.length-1)
-        breakChunk++;
-
-    let pa = new Scanner(s, true);
-    pa.scanChunks();
-
-    let arClauses = []; let clauseChunks = []; let breakClause = -1;
-    for (let i = 0; i < pa.chunks.length; i++) {
-        clauseChunks.push(pa.chunks[i]);
-        if (pa.chunks[i].slice(-1) == "،" || i == pa.chunks.length - 1) {
-            arClauses.push(clauseChunks.join(" "));
-            clauseChunks = [];
-            if (breakClause == -1 && i >= breakChunk) {
-                breakClause = arClauses.length-1;
-            }
-        }
+        return this.gTranslateSentence(s);
     }
 
-    let lastLongClause;
-    for (let i = arClauses.length-1; i >= 0; i--) {
-        if (arClauses[i].split(" ".length > 3)) {
-            lastLongClause = i;
-            break;
-        }
-    }
-
-    breakClause = Math.min(breakClause, lastLongClause);
-
-    let s1 = arClauses.slice(0, breakClause).join(" ");
-    let s2 = arClauses.slice(breakClause).join(" ");
-
-    s1 = s1.slice(0, -1) + ".";
-    let modS = s1 + "\n" + s2;
-
-    let tList = await this.gTranslateText(modS);
-    let newT = this.concatGTransList(tList);
-    return newT;
-}
-
-Translator.prototype.translateArabicSentence = async function(s) {
-    switch (this.transMode) {
-        case TransMode.RAWGTRANSLATE:
-            return await this.gTranslateRaw(s);
-            break;
-        case TransMode.GTRANSLATE:
-            return await this.gTranslateSentence(s);
-            break;
-        // case TransMode.GPT:
-        //     return await this.gpt.translateSentenceInElement(s, el);
-        //     break;
+    async translateArabicPhrase(s) {
+        return this.gTranslatePhrase(s);
     }
 }
 
-Translator.prototype.translateArabicPhrase = async function(s) {
-    return await this.gTranslatePhrase(s);
-    // return await this.gptTranslateText(s);
-}
-
-export default Translator
+export default Translator;

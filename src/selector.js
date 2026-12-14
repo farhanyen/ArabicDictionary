@@ -1,251 +1,208 @@
-import Translator from './translator.js';
-import Tooltip from './tooltip.js'
-
-const TransMode = ({
-    RAWGTRANSLATE: 0,
-    GTRANSLATE: 1,
-    GPT: 2
-})
-
-const Mode = ({
+export const Mode = {
     WORD: 0,
     PHRASE: 1,
-    SENTENCE: 2
-})
+    SENTENCE: 2,
+};
 
-const TransType = {
+export const TransType = {
     TEXT: 0,
-    TRANSLIST: 1
-}
-function Selector(controller) {
-    this.controller = controller;
-}
+    TRANSLIST: 1,
+};
 
-Selector.prototype.init = async function() {
-    this.translator = new Translator()
-    await this.translator.init()
+const SENTENCE_END_PUNC = ['.', '!', '؟'];
+const PHRASE_END_PUNC = ['.', '!', '؟', ':', '،', ',', '—', '؛'];
 
-    this.toolTip = new Tooltip();
-}
+export class Selector {
+    constructor(controller, translator, toolTip) {
+        this.controller = controller;
+        this.translator = translator;
+        this.toolTip = toolTip;
+        this.selectedRange = null;
+        this.targetRange = null;
+    }
 
-Selector.prototype.withinRect = function(x, y, rect) {
-    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-}
+    withinRect(x, y, rect) {
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    }
 
-Selector.prototype.selectRange = function(r) {
-    const selection = r.startContainer.ownerDocument.getSelection();
-    selection.removeAllRanges();
-
-    r.startContainer.ownerDocument.documentElement.style.setProperty("--selection-bg-color", 'yellow', 'important');
-    selection.addRange(r);
-    // r.startContainer.parentElement.focus();
-
-    this.selectedRange = r;
-}
-
-Selector.prototype.unSelectRange = function() {
-    if (this.selectedRange == null)
-        return;
-    const selection = this.selectedRange.startContainer.ownerDocument.getSelection();
-    if (selection)
+    selectRange(r) {
+        const doc = r.startContainer.ownerDocument;
+        const selection = doc.getSelection();
         selection.removeAllRanges();
-
-    this.selectedRange.startContainer.ownerDocument.documentElement.style.setProperty("--selection-bg-color", '#ACCEF7');
-    this.selectedRange = null;
-}
-
-Selector.prototype.unSelectTarget = function () {
-    this.unSelectRange();
-    this.toolTip.hideToolTip();
-}
-
-Selector.prototype.currentRange = function() {
-    return this.selectedRange;
-}
-
-Selector.prototype.currentText = function() {
-    return this.selectedRange.toString();
-}
-
-Selector.prototype.wordUnderPoint = function(el, x, y) {
-    let r = this.getWordRangeUnderPoint(el, x, y);
-    if (r == null)
-        return null;
-    return r.toString();
-}
-
-Selector.prototype.sentenceUnderPoint = function(el, x, y) {
-    let r = this.getSentenceRangeUnderPoint(el, x, y);
-    if (r == null)
-        return null;
-    return r.toString();
-}
-
-Selector.prototype.getTextNodeUnderPoint = function(n, x, y) {
-    if (n.nodeType == Node.TEXT_NODE) {
-        return n;
+        doc.documentElement.style.setProperty('--selection-bg-color', 'yellow', 'important');
+        selection.addRange(r);
+        this.selectedRange = r;
     }
 
-    let r = document.createRange();
-    for (let i = 0; i < n.childNodes.length; i++) {
-        let c = n.childNodes[i];
-        r.selectNode(c);
-        if (this.withinRect(x, y, r.getBoundingClientRect())) {
-            return this.getTextNodeUnderPoint(c, x, y);
+    unSelectRange() {
+        if (!this.selectedRange) return;
+        const doc = this.selectedRange.startContainer.ownerDocument;
+        const selection = doc.getSelection();
+        if (selection) selection.removeAllRanges();
+        doc.documentElement.style.setProperty('--selection-bg-color', '#ACCEF7');
+        this.selectedRange = null;
+    }
+
+    unSelectTarget() {
+        this.unSelectRange();
+        this.toolTip.hideToolTip();
+    }
+
+    currentRange() {
+        return this.selectedRange;
+    }
+
+    currentText() {
+        return this.selectedRange ? this.selectedRange.toString() : '';
+    }
+
+    wordUnderPoint(el, x, y) {
+        return this.getWordRangeUnderPoint(el, x, y)?.toString() ?? null;
+    }
+
+    sentenceUnderPoint(el, x, y) {
+        return this.getSentenceRangeUnderPoint(el, x, y)?.toString() ?? null;
+    }
+
+    getTextNodeUnderPoint(n, x, y) {
+        if (!n) return null;
+        if (n.nodeType === Node.TEXT_NODE) return n;
+
+        const r = n.ownerDocument.createRange();
+        for (let i = 0; i < n.childNodes.length; i++) {
+            const c = n.childNodes[i];
+            r.selectNode(c);
+            if (this.withinRect(x, y, r.getBoundingClientRect())) {
+                return this.getTextNodeUnderPoint(c, x, y);
+            }
+        }
+        return null;
+    }
+
+    getCharRangeUnderPoint(el, x, y) {
+        const t = this.getTextNodeUnderPoint(el, x, y);
+        if (!t) return null;
+
+        const r = t.ownerDocument.createRange();
+        r.selectNodeContents(t);
+        const n = r.endOffset;
+        for (let i = 0; i < n; i++) {
+            r.setStart(t, i);
+            r.setEnd(t, i + 1);
+            if (this.withinRect(x, y, r.getBoundingClientRect())) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    getWordRangeUnderPoint(el, x, y) {
+        const r = this.getCharRangeUnderPoint(el, x, y);
+        if (!r) return null;
+
+        const s = r.startContainer.nodeValue;
+        let i = r.startOffset;
+        let j = r.endOffset;
+        if (!this.translator.isArabicChar(s[i])) return null;
+
+        while (i > 0 && this.translator.isArabicChar(s[i - 1])) i--;
+        while (j < s.length && this.translator.isArabicChar(s[j])) j++;
+
+        r.setStart(r.startContainer, i);
+        r.setEnd(r.startContainer, j);
+        return r;
+    }
+
+    getSentenceRangeUnderPoint(el, x, y) {
+        const r = this.getCharRangeUnderPoint(el, x, y);
+        if (!r) return null;
+
+        const s = r.startContainer.nodeValue;
+        let i = r.startOffset;
+        let j = r.endOffset;
+        while (i > 0 && !SENTENCE_END_PUNC.includes(s[i - 1])) i--;
+        while (j < s.length - 1 && !SENTENCE_END_PUNC.includes(s[j])) j++;
+        j = Math.min(s.length, j + 1);
+
+        r.setStart(r.startContainer, i);
+        r.setEnd(r.startContainer, j);
+        return r;
+    }
+
+    getPhraseRangeUnderPoint(el, x, y) {
+        const r = this.getCharRangeUnderPoint(el, x, y);
+        if (!r) return null;
+
+        const s = r.startContainer.nodeValue;
+        let i = r.startOffset;
+        let j = r.endOffset;
+        while (i > 0 && !PHRASE_END_PUNC.includes(s[i - 1])) i--;
+        while (j < s.length && !PHRASE_END_PUNC.includes(s[j])) j++;
+
+        r.setStart(r.startContainer, i);
+        r.setEnd(r.startContainer, j);
+        return r;
+    }
+
+    getTargetRange(el, x, y) {
+        switch (this.controller.mode) {
+            case Mode.WORD:
+                return this.getWordRangeUnderPoint(el, x, y);
+            case Mode.PHRASE:
+                return this.getPhraseRangeUnderPoint(el, x, y);
+            case Mode.SENTENCE:
+                return this.getSentenceRangeUnderPoint(el, x, y);
+            default:
+                return null;
         }
     }
-    return null;
-}
 
-Selector.prototype.getCharRangeUnderPoint = function(el, x, y) {
-    let t = this.getTextNodeUnderPoint(el, x, y);
-    if (t == null)
-        return null;
+    checkTargetLanguage() {
+        const s = this.targetRange?.toString() ?? '';
+        return [...s].some((c) => this.translator.isArabicChar(c));
+    }
 
-    let r = document.createRange();
-    r.selectNodeContents(t);
+    async translateWord(s) {
+        const transList = this.translator.translateArabicWord(s);
+        if (transList.length > 0) {
+            return { transType: TransType.TRANSLIST, transContent: transList };
+        }
+        const transWord = await this.translator.gTranslateWord(s);
+        return { transType: TransType.TEXT, transContent: transWord };
+    }
 
-    let n = r.endOffset;
-    for (let i= 0; i < n; i++) {
-        r.setStart(r.startContainer, i); r.setEnd(r.startContainer,i+1);
-        if (this.withinRect(x, y, r.getBoundingClientRect())) {
-            return r;
+    async translateTarget() {
+        const s = this.targetRange.toString();
+        switch (this.controller.mode) {
+            case Mode.WORD:
+                return this.translateWord(s);
+            case Mode.PHRASE:
+                return { transType: TransType.TEXT, transContent: await this.translator.translateArabicPhrase(s) };
+            case Mode.SENTENCE:
+                return { transType: TransType.TEXT, transContent: await this.translator.translateArabicSentence(s) };
+            default:
+                return { transType: TransType.TEXT, transContent: '' };
         }
     }
-    return null;
-}
 
-Selector.prototype.getWordRangeUnderPoint = function(el, x, y) {
-    let r = this.getCharRangeUnderPoint(el, x, y);
-    if (r == null)
-        return null;
+    displayTranslation(el, { transType, transContent }) {
+        if (!this.selectedRange) return;
+        const rects = this.selectedRange.getClientRects();
+        if (transType === TransType.TRANSLIST) {
+            this.toolTip.displayTransListTooltip(el, rects, transContent);
+        } else {
+            this.toolTip.displayTextTooltip(el, rects, transContent);
+        }
+    }
 
-    let s = r.startContainer.nodeValue, i = r.startOffset, j = r.endOffset;
-    if (!this.translator.isArabicChar(s[i]))
-        return null;
+    async selectTargetAndPopupTranslate(el, x, y) {
+        this.targetRange = this.getTargetRange(el, x, y);
+        if (!this.targetRange || !this.checkTargetLanguage()) return;
 
-    while (i > 0 && this.translator.isArabicChar(s[(i - 1)]))
-        i--;
-    while (j < s.length && this.translator.isArabicChar(s[j]))
-        j++;
-
-    r.setStart(r.startContainer, i); r.setEnd(r.startContainer, j);
-    return r;
-}
-
-Selector.prototype.getSentenceRangeUnderPoint = function(el, x, y) {
-    let r = this.getCharRangeUnderPoint(el, x, y);
-    if (r == null)
-        return null;
-
-    let s =  r.startContainer.nodeValue, i = r.startOffset, j = r.endOffset;
-    let endPunc = [".", "!", "؟"];
-
-    while (i > 0 && !endPunc.includes(s[i-1]))
-        i--;
-    while (j < (s.length-1) && !endPunc.includes(s[j]))
-        j++;
-    j++;
-
-    r.setStart(r.startContainer, i); r.setEnd(r.startContainer, j);
-
-    return r;
-}
-
-Selector.prototype.getPhraseRangeUnderPoint = function(el, x, y) {
-    let r = this.getCharRangeUnderPoint(el, x, y);
-    if (r == null)
-        return null;
-
-    let s = r.startContainer.nodeValue, i = r.startOffset, j = r.endOffset;
-    let endPunc = [".", "!", "؟", ":", "،", ",", "—","؛"];
-
-    while (i > 0 && !endPunc.includes(s[i-1]))
-        i--;
-    while (j < s.length && !endPunc.includes(s[j]))
-        j++;
-
-    r.setStart(r.startContainer, i); r.setEnd(r.startContainer, j);
-
-    return r;
-}
-
-Selector.prototype.getTargetRange = function(el, x, y) {
-    switch (this.controller.mode) {
-        case Mode.WORD:
-            return this.getWordRangeUnderPoint(el, x, y);
-        case Mode.PHRASE:
-            return this.getPhraseRangeUnderPoint(el, x, y);
-        case Mode.SENTENCE:
-            return this.getSentenceRangeUnderPoint(el, x, y);
+        this.selectRange(this.targetRange);
+        const transData = await this.translateTarget();
+        this.displayTranslation(el, transData);
     }
 }
 
-Selector.prototype.checkTargetLanguage = function() {
-    let s = this.targetRange.toString();
-    return s.split("").some((c) => this.translator.isArabicChar(c))
-}
-
-Selector.prototype.translateWord = async function(s) {
-    let transList = this.translator.translateArabicWord(s);
-    if (transList.length > 0)
-        return {transType:TransType.TRANSLIST, transContent:transList}
-
-
-    let transWord = await this.translator.gTranslateWord(s);
-    return {transType:TransType.TEXT, transContent: transWord};
-
-    // return {transType:TransType.TEXT, transContent:"No Definition Found"};
-}
-
-Selector.prototype.translateTarget = async function() {
-    let s = this.targetRange.toString();
-    let transContent="";
-    let transType;
-    switch (this.controller.mode) {
-        case Mode.WORD:
-            return this.translateWord(s);
-            break;
-        case Mode.PHRASE:
-            transContent = await this.translator.translateArabicPhrase(s);
-            transType = TransType.TEXT;
-            return {transType:transType, transContent: transContent};
-        case Mode.SENTENCE:
-            transContent = await this.translator.translateArabicSentence(s);
-            transType = TransType.TEXT;
-            return {transType:transType, transContent: transContent};
-    }
-}
-
-Selector.prototype.displayTranslation = function(el, transData) {
-    let {transType, transContent} = transData;
-    switch(transType) {
-        case TransType.TEXT:
-            this.toolTip.displayTextTooltip(el, this.selectedRange.getClientRects(), transContent);
-            return;
-        case TransType.TRANSLIST:
-            this.toolTip.displayTransListTooltip(el, this.selectedRange.getClientRects(), transContent);
-            return;
-    }
-}
-
-Selector.prototype.selectTargetAndPopupTranslate = async function(el, x, y) {
-    // console.log(`target elem ${el}`);
-
-    this.targetRange = this.getTargetRange(el, x, y);
-    if (this.targetRange == null)
-        return;
-
-    if (this.checkTargetLanguage() == false)
-        return;
-
-    this.selectRange(this.targetRange);
-
-    let transData = await this.translateTarget();
-
-    this.displayTranslation(el, transData);
-
-    // console.log(`Selected Range ${this.selectedRange}`);
-}
-
-export default Selector
+export default Selector;

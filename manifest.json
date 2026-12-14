@@ -35,8 +35,7 @@
         "src/data/*",
         "src/subtitle/*",
         "src/selection.css",
-        "src/anki.js",
-        "src/gpt.js"
+        "src/anki.js"
       ],
       "matches": ["<all_urls>"]
     }
