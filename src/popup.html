@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Arabic Dictionary</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div>
+        <div class="title">Arabic Dictionary</div>
+        <div class="sub">Legacy MV3</div>
+      </div>
+      <label class="switch" title="Enable or disable hover dictionary">
+        <input type="checkbox" id="enabledToggle" checked />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="card">
+      <div class="label">Default Hover Mode</div>
+      <div class="segmented" id="modeGroup">
+        <button data-mode="0">Word (W)</button>
+        <button data-mode="1">Clause (C)</button>
+        <button data-mode="2">Sentence (S)</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="label">Sentence Translation</div>
+      <div class="segmented" id="transModeGroup">
+        <button data-trans-mode="1">Smart Split</button>
+        <button data-trans-mode="0">Raw Google</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="label">Default Voice (Key V)</div>
+      <div class="segmented" id="ttsGroup">
+        <button data-tts="tts">Google TTS</button>
+        <button data-tts="tts_azure">Azure Neural</button>
+      </div>
+    </section>
+
+    <footer class="hints">
+      <span><kbd>W/C/S</kbd> Mode</span>
+      <span><kbd>G</kbd> Google</span>
+      <span><kbd>V</kbd> Voice</span>
+      <span><kbd>A</kbd> Anki</span>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

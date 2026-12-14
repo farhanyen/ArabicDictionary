@@ -10,8 +10,22 @@ export class InputManager {
     constructor() {
         this.mode = Mode.WORD;
         this.isEnabled = true;
+        this.ttsProvider = 'tts';
         this.lastMouseMoveEvent = null;
         this.mouseStillTimeout = null;
+    }
+
+    applySettings(settings) {
+        if (!settings) return;
+        if (typeof settings.enabled === 'boolean') {
+            this.isEnabled = settings.enabled;
+            if (!this.isEnabled) this.selector?.unSelectTarget();
+        }
+        if (typeof settings.mode === 'number') this.mode = settings.mode;
+        if (typeof settings.transMode === 'number' && this.translator) {
+            this.translator.transMode = settings.transMode;
+        }
+        if (typeof settings.ttsProvider === 'string') this.ttsProvider = settings.ttsProvider;
     }
 
     async init() {
@@ -22,6 +36,15 @@ export class InputManager {
         this.toolTip = new Tooltip();
         this.selector = new Selector(this, this.translator, this.toolTip);
         this.anki = new Anki(this.translator);
+
+        if (chrome.storage?.local) {
+            chrome.storage.local.get('settings', ({ settings }) => this.applySettings(settings));
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area === 'local' && changes.settings?.newValue) {
+                    this.applySettings(changes.settings.newValue);
+                }
+            });
+        }
 
         if (location.href.includes('youtube')) {
             this.vidSub = new VideoSubtitle(location.href);
@@ -131,7 +154,7 @@ export class InputManager {
                 break;
             }
             case 'v':
-                await this.voiceCurrentSelection('tts');
+                await this.voiceCurrentSelection(this.ttsProvider);
                 break;
             case 'b':
                 await this.voiceCurrentSelection('tts_azure');

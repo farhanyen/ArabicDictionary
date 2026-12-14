@@ -88,8 +88,19 @@ def main():
                 page.keyboard.press("v")
                 page.wait_for_timeout(800)
 
+                # Verify toolbar popup menu toggles extension off & back on
+                ext_id = sw.url.split("/")[2]
+                pop = ctx.new_page()
+                pop.on("pageerror", lambda e: errors.append(str(e)))
+                pop.goto(f"chrome-extension://{ext_id}/src/popup.html", wait_until="networkidle")
+                pop.locator(".switch").click()
+                page.wait_for_timeout(300)
+                hidden_after_off = page.evaluate("() => transToolTip.style.visibility")
+                assert hidden_after_off == "hidden", f"Expected tooltip hidden after toggle off: {hidden_after_off}"
+                pop.locator(".switch").click()
+
                 assert not errors, f"Page errors: {errors}"
-                print("E2E_PASS: Word, Phrase, Sentence, and TTS verified with 0 errors")
+                print("E2E_PASS: Word, Phrase, Sentence, TTS, and Popup toggle verified with 0 errors")
                 ctx.close()
         finally:
             srv.shutdown()

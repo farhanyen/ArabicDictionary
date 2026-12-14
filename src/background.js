@@ -32,6 +32,25 @@ function textToSpeechAzure(text) {
     });
 }
 
+function updateActionIcon(enabled) {
+    const path = enabled
+        ? { 16: 'img/translation_16.png', 48: 'img/translation_48.png', 128: 'img/translation_128.png' }
+        : { 16: 'img/translation_off_16.png' };
+    chrome.action.setIcon({ path }).catch(() => {});
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.settings?.newValue) {
+        updateActionIcon(changes.settings.newValue.enabled !== false);
+    }
+});
+
+chrome.runtime.onStartup.addListener(() => {
+    chrome.storage.local.get('settings', ({ settings }) => {
+        updateActionIcon(settings?.enabled !== false);
+    });
+});
+
 chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
     (async () => {
         try {
